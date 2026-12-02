@@ -14,17 +14,22 @@ from telegram.ext import (
     filters,
 )
 
+# ---------------- CONFIGURATION ----------------
+
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO,
 )
+
 logger = logging.getLogger(__name__)
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 ARCHIVE_CHANNEL_ID = int(os.getenv("ARCHIVE_CHANNEL_ID", "0"))
+
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET")
 RENDER_URL = os.getenv("RENDER_EXTERNAL_URL")
+
 BOT_USERNAME = "Velvet18_Media_Bot"
 
 WAIT_TITLE = "wait_title"
@@ -32,18 +37,21 @@ WAIT_DESCRIPTION = "wait_description"
 WAIT_COVER = "wait_cover"
 
 
-async def delete_video_later(bot, chat_id, message_id):
-    await asyncio.sleep(20)
-    try:
-        await bot.delete_message(
-            chat_id=chat_id,
-            message_id=message_id,
-        )
-    except Exception:
-        logger.exception("Could not delete video message")
+# ---------------- ADMIN CHECK ----------------
+
+def is_admin(update: Update) -> bool:
+    return (
+        update.effective_user is not None
+        and update.effective_user.id == ADMIN_ID
+    )
 
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+# ---------------- START ----------------
+
+async def start(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
     user = update.effective_user
     payload = context.args[0] if context.args else None
 
@@ -51,10 +59,18 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         match = re.fullmatch(r"v(\d+)", payload)
 
         if not match:
-            await update.message.reply_text("این لینک معتبر نیست.")
+            await update.message.reply_text(
+                "این لینک معتبر نیست."
+            )
             return
 
         archive_message_id = int(match.group(1))
+
+        if not ARCHIVE_CHANNEL_ID:
+            await update.message.reply_text(
+                "سرویس دریافت ویدیو فعلاً آماده نیست."
+            )
+            return
 
         try:
             sent = await context.bot.copy_message(
@@ -64,7 +80,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
 
             await update.message.reply_text(
-                "⏳ این ویدیو پس از ۲۰ ثانیه حذف می‌شود."
+                "⏳ این ویدیو پس از ۲۰ ثانیه از چت حذف می‌شود."
             )
 
             asyncio.create_task(
@@ -77,16 +93,19 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         except Exception:
             logger.exception("Video delivery failed")
+
             await update.message.reply_text(
                 "متأسفانه دریافت این ویدیو ممکن نشد. "
                 "لطفاً بعداً دوباره امتحان کن."
             )
+
         return
 
-    if user.id == ADMIN_ID:
+    if is_admin(update):
         await update.message.reply_text(
             "سلام مدیر VELVET 18 ❤️\n\n"
-            "برای ساخت لینک اختصاصی، یک ویدیو برای من بفرست."
+            "برای ساخت لینک اختصاصی، یک ویدیو برای من بفرست.\n\n"
+            "برای لغو عملیات از /cancel استفاده کن."
         )
     else:
         await update.message.reply_text(
@@ -96,19 +115,59 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
 
-async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data.clear()
-    await update.message.reply_text("عملیات لغو شد.")
-    
+# ---------------- DELETE VIDEO ----------------
 
-async def receive_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID:
-        await update.message.reply_text("شما اجازه مدیریت ربات را ندارید.")
+async def delete_video_later(
+    bot,
+    chat_id: int,
+    message_id: int
+):
+    await asyncio.sleep(20)
+
+    try:
+        await bot.delete_message(
+            chat_id=chat_id,
+            message_id=message_id,
+        )
+
+    except Exception:
+        logger.exception("Could not delete video message")
+
+
+# ---------------- CANCEL ----------------
+
+async def cancel(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+    if not is_admin(update):
+        await update.message.reply_text(
+            "شما اجازه مدیریت ربات را ندارید."
+        )
+        return
+
+    context.user_data.clear()
+
+    await update.message.reply_text(
+        "عملیات لغو شد."
+    )
+
+
+# ---------------- RECEIVE VIDEO ----------------
+
+async def receive_video(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+    if not is_admin(update):
+        await update.message.reply_text(
+            "شما اجازه مدیریت ربات را ندارید."
+        )
         return
 
     if not ARCHIVE_CHANNEL_ID:
         await update.message.reply_text(
-            "شناسه کانال آرشیو هنوز در تنظیمات ربات ثبت نشده است."
+            "شناسه کانال آرشیو هنوز تنظیم نشده است."
         )
         return
 
@@ -120,91 +179,173 @@ async def receive_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
         context.user_data.clear()
-        context.user_data["archive_message_id"] = archived.message_id
+
+        context.user_data["archive_message_id"] = (
+            archived.message_id
+        )
+
         context.user_data["state"] = WAIT_TITLE
 
         await update.message.reply_text(
-            "✅ ویدیو در آرشیو ذخیره شد.\n\n"
+            "✅ ویدیو با موفقیت در آرشیو ذخیره شد.\n\n"
             "حالا عنوان ویدیو را بفرست."
         )
 
     except Exception:
         logger.exception("Archive upload failed")
+
         await update.message.reply_text(
-            "ذخیره ویدیو در آرشیو ناموفق بود. "
+            "ذخیره ویدیو در آرشیو ناموفق بود.\n"
             "دسترسی ربات به کانال را بررسی کن."
         )
 
 
-async def receive_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID:
+# ---------------- RECEIVE TITLE ----------------
+
+async def receive_title(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+    if not is_admin(update):
         return
 
-    if context.user_data.get("state") != WAIT_TITLE:
+    title = update.message.text.strip()
+
+    if not title:
+        await update.message.reply_text(
+            "عنوان نمی‌تواند خالی باشد."
+        )
         return
 
-    context.user_data["title"] = update.message.text.strip()
+    context.user_data["title"] = title
     context.user_data["state"] = WAIT_DESCRIPTION
 
-    await update.message.reply_text("حالا توضیحات ویدیو را بفرست.")
+    await update.message.reply_text(
+        "عنوان ذخیره شد ✅\n\n"
+        "حالا توضیحات ویدیو را بفرست."
+    )
 
+
+# ---------------- RECEIVE DESCRIPTION ----------------
 
 async def receive_description(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE
 ):
-    if update.effective_user.id != ADMIN_ID:
+    if not is_admin(update):
         return
 
-    if context.user_data.get("state") != WAIT_DESCRIPTION:
+    description = update.message.text.strip()
+
+    if not description:
+        await update.message.reply_text(
+            "توضیحات نمی‌تواند خالی باشد."
+        )
         return
 
-    context.user_data["description"] = update.message.text.strip()
+    context.user_data["description"] = description
     context.user_data["state"] = WAIT_COVER
 
     keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("بدون کاور ادامه بده", callback_data="skip_cover")]
+        [
+            InlineKeyboardButton(
+                "بدون کاور ادامه بده",
+                callback_data="skip_cover"
+            )
+        ]
     ])
 
     await update.message.reply_text(
+        "توضیحات ذخیره شد ✅\n\n"
         "اگر عکس کاور داری، همین‌جا بفرست.\n"
         "اگر کاور نمی‌خواهی، دکمه زیر را بزن.",
         reply_markup=keyboard,
     )
 
 
-async def receive_cover(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID:
-        return
+# ---------------- SMART TEXT HANDLER ----------------
 
-    if context.user_data.get("state") != WAIT_COVER:
-        return
-
-    if not update.message.photo:
+async def receive_text(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+    if not is_admin(update):
         await update.message.reply_text(
-            "لطفاً عکس کاور بفرست یا گزینه بدون کاور را انتخاب کن."
+            "این بخش فقط برای مدیر ربات فعال است."
         )
         return
 
-    context.user_data["cover"] = update.message.photo[-1].file_id
+    state = context.user_data.get("state")
+
+    if state == WAIT_TITLE:
+        await receive_title(update, context)
+
+    elif state == WAIT_DESCRIPTION:
+        await receive_description(update, context)
+
+    else:
+        await update.message.reply_text(
+            "برای شروع، یک ویدیو برای ربات بفرست."
+        )
+
+
+# ---------------- RECEIVE COVER ----------------
+
+async def receive_cover(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+    if not is_admin(update):
+        await update.message.reply_text(
+            "این بخش فقط برای مدیر ربات فعال است."
+        )
+        return
+
+    if context.user_data.get("state") != WAIT_COVER:
+        await update.message.reply_text(
+            "ابتدا یک ویدیو ارسال کن و مراحل را کامل کن."
+        )
+        return
+
+    context.user_data["cover"] = (
+        update.message.photo[-1].file_id
+    )
+
     await finish_video_setup(update, context)
 
 
-async def skip_cover(update: Update, context: ContextTypes.DEFAULT_TYPE):
+# ---------------- SKIP COVER ----------------
+
+async def skip_cover(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
     query = update.callback_query
+
     await query.answer()
 
     if query.from_user.id != ADMIN_ID:
         return
 
     if context.user_data.get("state") != WAIT_COVER:
+        await query.message.reply_text(
+            "این عملیات دیگر فعال نیست."
+        )
         return
 
-    await query.edit_message_reply_markup(reply_markup=None)
+    await query.edit_message_reply_markup(
+        reply_markup=None
+    )
+
     await finish_video_setup(update, context)
 
 
-async def finish_video_setup(update: Update, context: ContextTypes.DEFAULT_TYPE):
+# ---------------- FINISH VIDEO SETUP ----------------
+
+async def finish_video_setup(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
     data = context.user_data
 
     archive_id = data.get("archive_message_id")
@@ -216,15 +357,20 @@ async def finish_video_setup(update: Update, context: ContextTypes.DEFAULT_TYPE)
             chat_id=ADMIN_ID,
             text="اطلاعات ویدیو ناقص است. دوباره از ابتدا شروع کن."
         )
+
         context.user_data.clear()
         return
 
-    link = f"https://t.me/{BOT_USERNAME}?start=v{archive_id}"
+    link = (
+        f"https://t.me/{BOT_USERNAME}"
+        f"?start=v{archive_id}"
+    )
 
     post_text = (
         f"🎬 {title}\n\n"
         f"{description}\n\n"
-        f"▶️ مشاهده ویدیو:\n{link}"
+        f"▶️ مشاهده ویدیو:\n"
+        f"{link}"
     )
 
     cover = data.get("cover")
@@ -242,10 +388,12 @@ async def finish_video_setup(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     chat_id=ADMIN_ID,
                     photo=cover,
                 )
+
                 await context.bot.send_message(
                     chat_id=ADMIN_ID,
                     text=post_text,
                 )
+
         else:
             await context.bot.send_message(
                 chat_id=ADMIN_ID,
@@ -255,15 +403,16 @@ async def finish_video_setup(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await context.bot.send_message(
             chat_id=ADMIN_ID,
             text=(
-                "✅ لینک اختصاصی ساخته شد!\n\n"
-                "پیام بالا را می‌توانی برای انتشار در کانال "
-                "VELVET 18 استفاده کنی.\n\n"
+                "✅ لینک اختصاصی آماده شد!\n\n"
+                "پیام بالا را می‌توانی در کانال اصلی "
+                "VELVET 18 منتشر کنی.\n\n"
                 "برای ساخت لینک بعدی، ویدیوی بعدی را بفرست."
             ),
         )
 
     except Exception:
         logger.exception("Post preparation failed")
+
         await context.bot.send_message(
             chat_id=ADMIN_ID,
             text="ساخت پیام انتشار ناموفق بود."
@@ -272,12 +421,7 @@ async def finish_video_setup(update: Update, context: ContextTypes.DEFAULT_TYPE)
     context.user_data.clear()
 
 
-async def reject_non_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID:
-        await update.message.reply_text(
-            "این بخش فقط برای مدیر ربات فعال است."
-        )
-
+# ---------------- MAIN ----------------
 
 def main():
     if not BOT_TOKEN:
@@ -286,13 +430,24 @@ def main():
     if not ADMIN_ID:
         raise RuntimeError("ADMIN_ID is missing")
 
-    if not WEBHOOK_SECRET or not RENDER_URL:
-        raise RuntimeError("Webhook configuration is missing")
+    if not ARCHIVE_CHANNEL_ID:
+        raise RuntimeError("ARCHIVE_CHANNEL_ID is missing")
+
+    if not WEBHOOK_SECRET:
+        raise RuntimeError("WEBHOOK_SECRET is missing")
+
+    if not RENDER_URL:
+        raise RuntimeError("RENDER_EXTERNAL_URL is missing")
 
     app = Application.builder().token(BOT_TOKEN).build()
 
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("cancel", cancel))
+    app.add_handler(
+        CommandHandler("start", start)
+    )
+
+    app.add_handler(
+        CommandHandler("cancel", cancel)
+    )
 
     app.add_handler(
         MessageHandler(
@@ -303,8 +458,10 @@ def main():
 
     app.add_handler(
         MessageHandler(
-            filters.TEXT & ~filters.COMMAND & filters.ChatType.PRIVATE,
-            receive_title,
+            filters.TEXT
+            & ~filters.COMMAND
+            & filters.ChatType.PRIVATE,
+            receive_text,
         )
     )
 
@@ -316,7 +473,10 @@ def main():
     )
 
     app.add_handler(
-        CallbackQueryHandler(skip_cover, pattern="^skip_cover$")
+        CallbackQueryHandler(
+            skip_cover,
+            pattern="^skip_cover$"
+        )
     )
 
     app.run_webhook(
